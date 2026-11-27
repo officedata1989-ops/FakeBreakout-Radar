@@ -5,480 +5,541 @@ import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-# =========================================================
-# 1. PAGE CONFIGURATION
-# =========================================================
+# ==========================================
+# PAGE SETTINGS
+# ==========================================
 
 st.set_page_config(
-    page_title="FakeBreakout Radar V2.0",
-    page_icon="📡",
+    page_title="EMA Trading Radar V4.0",
+    page_icon="📈",
     layout="wide"
 )
 
-st.markdown("""
-<style>
-.stApp {
-    background: #0b1220;
-    color: #e5e7eb;
-}
-[data-testid="stMetric"] {
-    background: #151f31;
-    border: 1px solid #29364b;
-    padding: 12px;
-    border-radius: 12px;
-}
-h1, h2, h3 {
-    color: #f8fafc;
-}
-</style>
-""", unsafe_allow_html=True)
+st.title("📈 EMA Trading Radar V4.0")
+st.caption("EMA Crossover • Confirmed Signals • Multi-Timeframe Backtesting")
 
-st.title("📡 FakeBreakout Radar V2.0")
-st.caption(
-    "Advanced Fake Breakout Scanner | EMA | Volume | Backtesting"
-)
+# ==========================================
+# SIDEBAR SETTINGS
+# ==========================================
 
-st.info(
-    "Educational research tool. Yahoo Finance data may be delayed, "
-    "incomplete or unavailable. No automatic trading."
-)
-
-# =========================================================
-# 2. SIDEBAR SETTINGS
-# =========================================================
-
-st.sidebar.header("⚙️ Market Settings")
+st.sidebar.header("⚙️ Trading Settings")
 
 instruments = {
     "NIFTY 50": "^NSEI",
     "BANK NIFTY": "^NSEBANK",
-    "FINNIFTY": "^CNXFINANCE"
+    "FIN NIFTY": "^CNXFINANCE"
 }
 
 symbol_name = st.sidebar.selectbox(
-    "Select Index",
+    "Select Instrument",
     list(instruments.keys())
 )
 
+timeframe_options = {
+    "5 Minutes": "5m",
+    "15 Minutes": "15m",
+    "30 Minutes": "30m",
+    "1 Hour": "1h",
+    "4 Hours": "4h",
+    "Daily": "1d"
+}
+
 timeframe = st.sidebar.selectbox(
     "Select Timeframe",
-    ["Daily", "1 Hour", "15 Minutes"]
+    list(timeframe_options.keys())
 )
 
-lookback = st.sidebar.slider(
-    "Support / Resistance Lookback",
-    10, 60, 20
+fast_period = st.sidebar.number_input(
+    "Fast EMA",
+    min_value=2,
+    max_value=100,
+    value=20
 )
 
-chart_candles = st.sidebar.slider(
-    "Candles to Display",
-    100, 1000, 300, step=50
+medium_period = st.sidebar.number_input(
+    "Medium EMA",
+    min_value=3,
+    max_value=200,
+    value=50
 )
 
-st.sidebar.divider()
-st.sidebar.subheader("Signal Confirmation")
-
-use_ema_filter = st.sidebar.checkbox(
-    "Use EMA Trend Confirmation",
-    value=False
+slow_period = st.sidebar.number_input(
+    "Slow EMA",
+    min_value=5,
+    max_value=300,
+    value=200
 )
 
-use_volume_filter = st.sidebar.checkbox(
-    "Use Volume Confirmation",
-    value=False
-)
-
-volume_multiplier = st.sidebar.slider(
-    "Minimum Volume Multiplier",
-    1.0, 3.0, 1.2, 0.1
-)
+show_ema = st.sidebar.checkbox("Show EMA Lines", value=True)
+show_volume = st.sidebar.checkbox("Show Volume", value=True)
 
 st.sidebar.divider()
 st.sidebar.subheader("Backtest Settings")
 
-risk_reward = st.sidebar.selectbox(
-    "Risk : Reward",
-    ["1:1", "1:1.5", "1:2", "1:3"],
-    index=2
+initial_capital = st.sidebar.number_input(
+    "Initial Capital (₹)",
+    min_value=1000,
+    value=100000,
+    step=10000
 )
 
-rr = float(risk_reward.split(":")[1])
+quantity = st.sidebar.number_input(
+    "Quantity / Units",
+    min_value=1,
+    value=1
+)
 
-cost_points = st.sidebar.number_input(
-    "Round-trip Trading Cost (Index Points)",
+cost_per_trade = st.sidebar.number_input(
+    "Estimated Cost per Trade (₹)",
     min_value=0.0,
     value=0.0,
-    step=0.5,
-    help="Enter estimated total costs in index points."
+    step=1.0,
+    help="Round-trip cost per completed trade. Enter your own estimated charges."
 )
 
-slippage_points = st.sidebar.number_input(
-    "Slippage Per Side (Points)",
-    min_value=0.0,
-    value=0.0,
-    step=0.5
-)
+# ==========================================
+# DATA DOWNLOAD
+# ==========================================
 
-ignore_latest = st.sidebar.checkbox(
-    "Ignore Latest Candle (possibly incomplete)",
-    value=True
-)
-
-# =========================================================
-# 3. DATA DOWNLOAD
-# =========================================================
-
-interval_map = {
-    "Daily": "1d",
-    "1 Hour": "1h",
-    "15 Minutes": "15m"
-}
-
-period_map = {
-    "Daily": "2y",
-    "1 Hour": "730d",
-    "15 Minutes": "60d"
-}
-
-
-@st.cache_data(ttl=300, show_spinner=False)
-def get_data(symbol, interval, period):
-
-    try:
+@st.cache_data(ttl=300)
+def download_data(symbol, interval):
+    if interval in ["5m", "15m", "30m"]:
+        period = "60d"
         data = yf.download(
             symbol,
             period=period,
             interval=interval,
-            auto_adjust=True,
-            progress=False,
-            threads=False
+            auto_adjust=False,
+            progress=False
         )
 
-        if data is None or data.empty:
-            return pd.DataFrame()
+    elif interval == "1h":
+        data = yf.download(
+            symbol,
+            period="730d",
+            interval="1h",
+            auto_adjust=False,
+            progress=False
+        )
 
-        if isinstance(data.columns, pd.MultiIndex):
-            data.columns = data.columns.get_level_values(0)
+    elif interval == "1d":
+        data = yf.download(
+            symbol,
+            period="5y",
+            interval="1d",
+            auto_adjust=False,
+            progress=False
+        )
 
-        required = [
-            "Open", "High", "Low", "Close", "Volume"
-        ]
+    else:
+        data = yf.download(
+            symbol,
+            period="730d",
+            interval="1h",
+            auto_adjust=False,
+            progress=False
+        )
 
-        if not all(col in data.columns for col in required):
-            return pd.DataFrame()
-
-        data = data[required].copy()
-
-        for col in required:
-            data[col] = pd.to_numeric(
-                data[col], errors="coerce"
-            )
-
-        data = data.replace(
-            [np.inf, -np.inf], np.nan
-        ).dropna()
-
-        data = data[~data.index.duplicated(keep="last")]
-        data = data.sort_index()
-
-        return data
-
-    except Exception:
+    if data is None or data.empty:
         return pd.DataFrame()
 
+    # Handle Yahoo Finance MultiIndex columns
+    if isinstance(data.columns, pd.MultiIndex):
+        data.columns = data.columns.get_level_values(0)
 
-st.subheader(f"📊 {symbol_name} Market Analysis")
+    required = ["Open", "High", "Low", "Close", "Volume"]
 
-with st.spinner("Historical market data loading..."):
+    if not all(col in data.columns for col in required):
+        return pd.DataFrame()
 
-    df = get_data(
+    data = data[required].copy()
+    data = data.dropna(subset=["Open", "High", "Low", "Close"])
+
+    # Convert hourly candles into approximate 4-hour candles
+    if interval == "4h":
+        data = data.resample(
+            "4h",
+            origin="start_day",
+            offset="9h15min",
+            closed="left",
+            label="left"
+        ).agg({
+            "Open": "first",
+            "High": "max",
+            "Low": "min",
+            "Close": "last",
+            "Volume": "sum"
+        })
+
+        data = data.dropna(subset=["Open", "High", "Low", "Close"])
+
+    return data
+
+
+# ==========================================
+# EMA CALCULATION
+# ==========================================
+
+def calculate_ema(data):
+    df = data.copy()
+
+    df["EMA_Fast"] = df["Close"].ewm(
+        span=fast_period,
+        adjust=False
+    ).mean()
+
+    df["EMA_Medium"] = df["Close"].ewm(
+        span=medium_period,
+        adjust=False
+    ).mean()
+
+    df["EMA_Slow"] = df["Close"].ewm(
+        span=slow_period,
+        adjust=False
+    ).mean()
+
+    # EMA crossover
+    df["Bull_Crossover"] = (
+        (df["EMA_Fast"] > df["EMA_Medium"]) &
+        (df["EMA_Fast"].shift(1) <= df["EMA_Medium"].shift(1))
+    )
+
+    df["Bear_Crossover"] = (
+        (df["EMA_Fast"] < df["EMA_Medium"]) &
+        (df["EMA_Fast"].shift(1) >= df["EMA_Medium"].shift(1))
+    )
+
+    # EMA alignment
+    df["Bull_Alignment"] = (
+        (df["EMA_Fast"] > df["EMA_Medium"]) &
+        (df["EMA_Medium"] > df["EMA_Slow"]) &
+        (df["Close"] > df["EMA_Fast"])
+    )
+
+    df["Bear_Alignment"] = (
+        (df["EMA_Fast"] < df["EMA_Medium"]) &
+        (df["EMA_Medium"] < df["EMA_Slow"]) &
+        (df["Close"] < df["EMA_Fast"])
+    )
+
+    # Arm after crossover, confirm when alignment appears
+    buy_confirmed = np.zeros(len(df), dtype=bool)
+    sell_confirmed = np.zeros(len(df), dtype=bool)
+
+    buy_armed = False
+    sell_armed = False
+
+    for i in range(len(df)):
+        if bool(df["Bull_Crossover"].iloc[i]):
+            buy_armed = True
+            sell_armed = False
+
+        if bool(df["Bear_Crossover"].iloc[i]):
+            sell_armed = True
+            buy_armed = False
+
+        if buy_armed and bool(df["Bull_Alignment"].iloc[i]):
+            buy_confirmed[i] = True
+            buy_armed = False
+
+        if sell_armed and bool(df["Bear_Alignment"].iloc[i]):
+            sell_confirmed[i] = True
+            sell_armed = False
+
+    df["BUY_Confirmed"] = buy_confirmed
+    df["SELL_Confirmed"] = sell_confirmed
+
+    return df
+
+
+# ==========================================
+# BACKTEST ENGINE
+# ==========================================
+
+def run_backtest(df, capital, units, trade_cost):
+    trades = []
+
+    position = None
+    equity = float(capital)
+    equity_curve = []
+
+    for i in range(len(df) - 1):
+
+        current = df.iloc[i]
+        next_candle = df.iloc[i + 1]
+
+        # EXIT LONG
+        if position == "LONG" and bool(current["SELL_Confirmed"]):
+
+            exit_price = float(next_candle["Open"])
+            points = exit_price - entry_price
+            gross_pnl = points * units
+            net_pnl = gross_pnl - trade_cost
+
+            equity += net_pnl
+
+            trades.append({
+                "Entry Date": entry_date,
+                "Exit Date": df.index[i + 1],
+                "Side": "BUY",
+                "Entry Price": entry_price,
+                "Exit Price": exit_price,
+                "Quantity": units,
+                "Points": points,
+                "Gross P&L": gross_pnl,
+                "Costs": trade_cost,
+                "Net P&L": net_pnl,
+                "Result": "WIN" if net_pnl > 0 else "LOSS"
+            })
+
+            position = None
+
+        # EXIT SHORT
+        elif position == "SHORT" and bool(current["BUY_Confirmed"]):
+
+            exit_price = float(next_candle["Open"])
+            points = entry_price - exit_price
+            gross_pnl = points * units
+            net_pnl = gross_pnl - trade_cost
+
+            equity += net_pnl
+
+            trades.append({
+                "Entry Date": entry_date,
+                "Exit Date": df.index[i + 1],
+                "Side": "SELL",
+                "Entry Price": entry_price,
+                "Exit Price": exit_price,
+                "Quantity": units,
+                "Points": points,
+                "Gross P&L": gross_pnl,
+                "Costs": trade_cost,
+                "Net P&L": net_pnl,
+                "Result": "WIN" if net_pnl > 0 else "LOSS"
+            })
+
+            position = None
+
+        # ENTRY
+        if position is None:
+
+            if bool(current["BUY_Confirmed"]):
+                position = "LONG"
+                entry_price = float(next_candle["Open"])
+                entry_date = df.index[i + 1]
+
+            elif bool(current["SELL_Confirmed"]):
+                position = "SHORT"
+                entry_price = float(next_candle["Open"])
+                entry_date = df.index[i + 1]
+
+        equity_curve.append({
+            "Date": df.index[i + 1],
+            "Equity": equity
+        })
+
+    # Close any remaining open position at final candle close
+    if position is not None and len(df) > 0:
+
+        exit_price = float(df.iloc[-1]["Close"])
+
+        if position == "LONG":
+            points = exit_price - entry_price
+            side = "BUY"
+        else:
+            points = entry_price - exit_price
+            side = "SELL"
+
+        gross_pnl = points * units
+        net_pnl = gross_pnl - trade_cost
+        equity += net_pnl
+
+        trades.append({
+            "Entry Date": entry_date,
+            "Exit Date": df.index[-1],
+            "Side": side,
+            "Entry Price": entry_price,
+            "Exit Price": exit_price,
+            "Quantity": units,
+            "Points": points,
+            "Gross P&L": gross_pnl,
+            "Costs": trade_cost,
+            "Net P&L": net_pnl,
+            "Result": "WIN" if net_pnl > 0 else "LOSS"
+        })
+
+    trades_df = pd.DataFrame(trades)
+
+    if not trades_df.empty:
+        trades_df["Cumulative P&L"] = trades_df["Net P&L"].cumsum()
+        trades_df["Equity"] = capital + trades_df["Cumulative P&L"]
+
+    return trades_df, equity
+
+
+# ==========================================
+# LOAD DATA
+# ==========================================
+
+interval = timeframe_options[timeframe]
+
+with st.spinner("Downloading market data..."):
+    raw_data = download_data(
         instruments[symbol_name],
-        interval_map[timeframe],
-        period_map[timeframe]
+        interval
     )
 
-if df.empty:
+if raw_data.empty:
     st.error(
-        "Yahoo Finance se data nahi mila. "
-        "Please try another timeframe."
+        "Data download nahi hua. Thodi der baad try karein. "
+        "Yahoo Finance par selected interval ka data unavailable ho sakta hai."
     )
     st.stop()
 
-# Exclude the most recent candle when requested.
-if ignore_latest and len(df) > 1:
-    df = df.iloc[:-1].copy()
+df = calculate_ema(raw_data)
 
-minimum_rows = max(210, lookback + 5)
-
-if len(df) < minimum_rows:
-    st.error(
-        f"Insufficient historical candles: {len(df)}. "
-        f"At least {minimum_rows} candles are required."
+if len(df) <= slow_period:
+    st.warning(
+        f"EMA Slow {slow_period} ke liye sufficient candles nahi hain. "
+        "Available candles: " + str(len(df))
     )
-    st.stop()
 
-# =========================================================
-# 4. TECHNICAL INDICATORS
-# =========================================================
+# ==========================================
+# LATEST MARKET STATUS
+# ==========================================
 
-df["EMA20"] = df["Close"].ewm(
-    span=20, adjust=False
-).mean()
+latest = df.iloc[-1]
 
-df["EMA50"] = df["Close"].ewm(
-    span=50, adjust=False
-).mean()
-
-df["EMA200"] = df["Close"].ewm(
-    span=200, adjust=False
-).mean()
-
-df["Resistance"] = (
-    df["High"].rolling(lookback).max().shift(1)
-)
-
-df["Support"] = (
-    df["Low"].rolling(lookback).min().shift(1)
-)
-
-df["Average_Volume"] = (
-    df["Volume"].rolling(20).mean().shift(1)
-)
-
-df["Volume_Ratio"] = (
-    df["Volume"] /
-    df["Average_Volume"].replace(0, np.nan)
-)
-
-# =========================================================
-# 5. FAKE BREAKOUT DETECTION
-# =========================================================
-
-df["Bullish_Fake"] = (
-    (df["Low"] < df["Support"]) &
-    (df["Close"] > df["Support"])
-)
-
-df["Bearish_Fake"] = (
-    (df["High"] > df["Resistance"]) &
-    (df["Close"] < df["Resistance"])
-)
-
-# Trend confirmation
-
-df["Bull_Trend"] = (
-    (df["EMA20"] > df["EMA50"]) &
-    (df["Close"] > df["EMA20"])
-)
-
-df["Bear_Trend"] = (
-    (df["EMA20"] < df["EMA50"]) &
-    (df["Close"] < df["EMA20"])
-)
-
-# Volume confirmation
-
-df["Volume_Confirmed"] = (
-    df["Volume_Ratio"] >= volume_multiplier
-)
-
-# Final signals
-
-df["BUY_Signal"] = df["Bullish_Fake"].copy()
-df["SELL_Signal"] = df["Bearish_Fake"].copy()
-
-if use_ema_filter:
-    df["BUY_Signal"] &= df["Bull_Trend"]
-    df["SELL_Signal"] &= df["Bear_Trend"]
-
-if use_volume_filter:
-    df["BUY_Signal"] &= df["Volume_Confirmed"]
-    df["SELL_Signal"] &= df["Volume_Confirmed"]
-
-df["Signal"] = "WAIT"
-
-df.loc[df["BUY_Signal"], "Signal"] = "BUY"
-df.loc[df["SELL_Signal"], "Signal"] = "SELL"
-
-# =========================================================
-# 6. MARKET TREND
-# =========================================================
-
-last = df.iloc[-1]
-
-if last["EMA20"] > last["EMA50"] > last["EMA200"]:
-    trend = "BULLISH"
-    trend_color = "🟢"
-
-elif last["EMA20"] < last["EMA50"] < last["EMA200"]:
-    trend = "BEARISH"
-    trend_color = "🔴"
-
-else:
-    trend = "SIDEWAYS / MIXED"
-    trend_color = "🟡"
-
-# =========================================================
-# 7. MARKET DASHBOARD
-# =========================================================
+st.subheader(f"{symbol_name} — {timeframe}")
 
 c1, c2, c3, c4 = st.columns(4)
 
-c1.metric(
-    "Latest Close",
-    f"{last['Close']:,.2f}"
-)
+c1.metric("Latest Close", f"{latest['Close']:,.2f}")
+c2.metric("EMA Fast", f"{latest['EMA_Fast']:,.2f}")
+c3.metric("EMA Medium", f"{latest['EMA_Medium']:,.2f}")
+c4.metric("EMA Slow", f"{latest['EMA_Slow']:,.2f}")
 
-c2.metric(
-    "Market Trend",
-    trend
-)
+if bool(latest["BUY_Confirmed"]):
+    st.success("🟢 Latest Candle: BUY CONFIRMED")
 
-c3.metric(
-    "EMA 20",
-    f"{last['EMA20']:,.2f}"
-)
+elif bool(latest["SELL_Confirmed"]):
+    st.error("🔴 Latest Candle: SELL CONFIRMED")
 
-c4.metric(
-    "EMA 200",
-    f"{last['EMA200']:,.2f}"
-)
+elif bool(latest["Bull_Alignment"]):
+    st.info("Bullish EMA Alignment — Confirmation signal not newly triggered")
 
-st.divider()
+elif bool(latest["Bear_Alignment"]):
+    st.info("Bearish EMA Alignment — Confirmation signal not newly triggered")
 
-# =========================================================
-# 8. ADVANCED CHART
-# =========================================================
+else:
+    st.warning("No confirmed EMA signal on latest candle.")
 
-st.subheader("📈 Interactive Candlestick Chart")
+# ==========================================
+# CHART
+# ==========================================
 
-chart_df = df.tail(chart_candles).copy()
+st.subheader("📊 Price Chart & EMA Analysis")
 
 fig = make_subplots(
-    rows=2,
+    rows=2 if show_volume else 1,
     cols=1,
     shared_xaxes=True,
     vertical_spacing=0.04,
-    row_heights=[0.75, 0.25]
+    row_heights=[0.78, 0.22] if show_volume else [1]
 )
 
 fig.add_trace(
     go.Candlestick(
-        x=chart_df.index,
-        open=chart_df["Open"],
-        high=chart_df["High"],
-        low=chart_df["Low"],
-        close=chart_df["Close"],
-        name="Price",
-        increasing_line_color="#22c55e",
-        decreasing_line_color="#ef4444"
+        x=df.index,
+        open=df["Open"],
+        high=df["High"],
+        low=df["Low"],
+        close=df["Close"],
+        name="Candles"
     ),
-    row=1, col=1
+    row=1,
+    col=1
 )
 
-# EMAs
-
-for column, name, color in [
-    ("EMA20", "EMA 20", "#00d4ff"),
-    ("EMA50", "EMA 50", "#ffb020"),
-    ("EMA200", "EMA 200", "#c084fc")
-]:
+if show_ema:
+    fig.add_trace(
+        go.Scatter(
+            x=df.index,
+            y=df["EMA_Fast"],
+            name=f"EMA {fast_period}",
+            line=dict(width=1.5)
+        ),
+        row=1,
+        col=1
+    )
 
     fig.add_trace(
         go.Scatter(
-            x=chart_df.index,
-            y=chart_df[column],
-            name=name,
-            mode="lines",
-            line=dict(color=color, width=1.5)
+            x=df.index,
+            y=df["EMA_Medium"],
+            name=f"EMA {medium_period}",
+            line=dict(width=1.5)
         ),
-        row=1, col=1
+        row=1,
+        col=1
     )
 
-# Support and resistance
+    fig.add_trace(
+        go.Scatter(
+            x=df.index,
+            y=df["EMA_Slow"],
+            name=f"EMA {slow_period}",
+            line=dict(width=1.5)
+        ),
+        row=1,
+        col=1
+    )
+
+buy_points = df[df["BUY_Confirmed"]]
+sell_points = df[df["SELL_Confirmed"]]
 
 fig.add_trace(
     go.Scatter(
-        x=chart_df.index,
-        y=chart_df["Resistance"],
-        name="Previous Resistance",
-        line=dict(color="#ef4444", dash="dot", width=1)
-    ),
-    row=1, col=1
-)
-
-fig.add_trace(
-    go.Scatter(
-        x=chart_df.index,
-        y=chart_df["Support"],
-        name="Previous Support",
-        line=dict(color="#22c55e", dash="dot", width=1)
-    ),
-    row=1, col=1
-)
-
-# BUY markers
-
-bull = chart_df[chart_df["BUY_Signal"]]
-
-fig.add_trace(
-    go.Scatter(
-        x=bull.index,
-        y=bull["Low"],
+        x=buy_points.index,
+        y=buy_points["Low"] * 0.999,
         mode="markers",
-        name="BUY",
-        marker=dict(
-            symbol="triangle-up",
-            color="#22c55e",
-            size=13
-        )
+        name="BUY Confirmed",
+        marker=dict(symbol="triangle-up", size=12, color="green")
     ),
-    row=1, col=1
+    row=1,
+    col=1
 )
-
-# SELL markers
-
-bear = chart_df[chart_df["SELL_Signal"]]
 
 fig.add_trace(
     go.Scatter(
-        x=bear.index,
-        y=bear["High"],
+        x=sell_points.index,
+        y=sell_points["High"] * 1.001,
         mode="markers",
-        name="SELL",
-        marker=dict(
-            symbol="triangle-down",
-            color="#ef4444",
-            size=13
-        )
+        name="SELL Confirmed",
+        marker=dict(symbol="triangle-down", size=12, color="red")
     ),
-    row=1, col=1
+    row=1,
+    col=1
 )
 
-# Volume
-
-fig.add_trace(
-    go.Bar(
-        x=chart_df.index,
-        y=chart_df["Volume"],
-        name="Volume",
-        marker_color="#64748b"
-    ),
-    row=2, col=1
-)
+if show_volume:
+    fig.add_trace(
+        go.Bar(
+            x=df.index,
+            y=df["Volume"],
+            name="Volume"
+        ),
+        row=2,
+        col=1
+    )
 
 fig.update_layout(
-    template="plotly_dark",
-    height=750,
+    height=650,
     xaxis_rangeslider_visible=False,
-    hovermode="x unified",
     dragmode="pan",
-    legend=dict(
-        orientation="h",
-        y=1.03,
-        x=0
-    ),
-    margin=dict(l=10, r=10, t=60, b=10)
+    hovermode="x unified",
+    margin=dict(l=10, r=10, t=30, b=10),
+    legend=dict(orientation="h", y=1.02),
 )
 
 fig.update_xaxes(
@@ -486,515 +547,225 @@ fig.update_xaxes(
     rangeslider_visible=False
 )
 
-fig.update_yaxes(
-    fixedrange=False
-)
-
-fig.update_layout(
-    xaxis=dict(fixedrange=False),
-    yaxis=dict(fixedrange=False),
-    xaxis2=dict(fixedrange=False),
-    yaxis2=dict(fixedrange=False)
-)
-
 st.plotly_chart(
     fig,
     use_container_width=True,
     config={
-        "scrollZoom": True,
+        "scrollZoom": False,
         "displayModeBar": True,
         "displaylogo": False,
-        "responsive": True,
-        "modeBarButtonsToAdd": [
-            "drawline",
-            "drawrect",
-            "eraseshape"
-        ]
+        "responsive": True
     }
 )
 
 st.caption(
-    "Mobile tip: Chart par pinch karke zoom karein. "
-    "Drag karke chart move karein. Toolbar se reset bhi kar sakte hain."
+    "Chart ko move karne ke liye drag karein. "
+    "Zoom ke liye chart toolbar ka zoom tool use karein."
 )
 
-# =========================================================
-# 9. LATEST SIGNAL
-# =========================================================
+# ==========================================
+# BACKTEST RESULTS
+# ==========================================
 
 st.divider()
-st.subheader("🚦 Latest Strategy Reading")
+st.header("🧪 BACKTEST RESULTS")
 
-latest_signal = last["Signal"]
+st.write(
+    "Selected instrument, timeframe aur EMA settings ke available "
+    "historical candles par backtest automatically run hota hai."
+)
 
-if latest_signal == "BUY":
+trades_df, final_equity = run_backtest(
+    df,
+    initial_capital,
+    quantity,
+    cost_per_trade
+)
 
-    st.success(
-        "Potential bullish fake breakout detected. "
-        "Price moved below previous support and closed above it."
-    )
+st.write("### Backtest Data Details")
 
-elif latest_signal == "SELL":
+d1, d2, d3 = st.columns(3)
 
-    st.error(
-        "Potential bearish fake breakout detected. "
-        "Price moved above previous resistance and closed below it."
+d1.metric("Total Candles", f"{len(df):,}")
+d2.metric("First Candle", str(df.index[0].date()))
+d3.metric("Last Candle", str(df.index[-1].date()))
+
+if trades_df.empty:
+
+    st.warning(
+        "Is historical data aur EMA settings par koi completed trade nahi mila. "
+        "Timeframe ya EMA settings badalkar dobara dekhein."
     )
 
 else:
 
-    st.warning(
-        "No confirmed strategy signal on the latest selected candle."
+    total_trades = len(trades_df)
+    winning_trades = (trades_df["Net P&L"] > 0).sum()
+    losing_trades = (trades_df["Net P&L"] <= 0).sum()
+
+    win_rate = winning_trades / total_trades * 100
+
+    net_profit = trades_df["Net P&L"].sum()
+    gross_profit = trades_df.loc[
+        trades_df["Net P&L"] > 0, "Net P&L"
+    ].sum()
+
+    gross_loss = abs(
+        trades_df.loc[
+            trades_df["Net P&L"] < 0, "Net P&L"
+        ].sum()
     )
 
-signal_cols = st.columns(4)
-
-signal_cols[0].metric(
-    "Signal",
-    latest_signal
-)
-
-signal_cols[1].metric(
-    "Previous Resistance",
-    f"{last['Resistance']:,.2f}"
-    if pd.notna(last["Resistance"]) else "N/A"
-)
-
-signal_cols[2].metric(
-    "Previous Support",
-    f"{last['Support']:,.2f}"
-    if pd.notna(last["Support"]) else "N/A"
-)
-
-signal_cols[3].metric(
-    "Volume Ratio",
-    f"{last['Volume_Ratio']:.2f}x"
-    if pd.notna(last["Volume_Ratio"]) else "N/A"
-)
-
-st.write(f"**Market Trend:** {trend_color} {trend}")
-st.write(f"**Last Candle Date:** {df.index[-1]}")
-
-# =========================================================
-# 10. BACKTEST ENGINE
-# =========================================================
-
-st.divider()
-st.subheader("🧪 Advanced Historical Backtest")
-
-st.write(
-    "Entry is taken at the next candle's open after a signal. "
-    "Stop loss is based on the signal candle's extreme. "
-    "One trade at a time."
-)
-
-
-def run_backtest(data, reward_ratio, trading_cost, slippage):
-
-    trades = []
-    i = 0
-
-    while i < len(data) - 1:
-
-        row = data.iloc[i]
-
-        if row["BUY_Signal"]:
-            side = "BUY"
-            sl = float(row["Low"])
-
-        elif row["SELL_Signal"]:
-            side = "SELL"
-            sl = float(row["High"])
-
-        else:
-            i += 1
-            continue
-
-        entry_row = data.iloc[i + 1]
-
-        raw_entry = float(entry_row["Open"])
-
-        # Adverse entry slippage
-        if side == "BUY":
-            entry = raw_entry + slippage
-            risk = entry - sl
-            target = entry + risk * reward_ratio
-
-        else:
-            entry = raw_entry - slippage
-            risk = sl - entry
-            target = entry - risk * reward_ratio
-
-        if risk <= 0 or not np.isfinite(risk):
-            i += 1
-            continue
-
-        result = "OPEN"
-        exit_price = float(data.iloc[-1]["Close"])
-        exit_index = len(data) - 1
-
-        # Check every candle starting from entry candle.
-        for j in range(i + 1, len(data)):
-
-            candle = data.iloc[j]
-
-            if side == "BUY":
-
-                hit_sl = candle["Low"] <= sl
-                hit_target = candle["High"] >= target
-
-            else:
-
-                hit_sl = candle["High"] >= sl
-                hit_target = candle["Low"] <= target
-
-            # Conservative: SL first if both touched.
-            if hit_sl:
-                result = "LOSS"
-                exit_price = sl
-                exit_index = j
-                break
-
-            if hit_target:
-                result = "WIN"
-                exit_price = target
-                exit_index = j
-                break
-
-        # Closed trades receive adverse exit slippage.
-        if result != "OPEN":
-
-            if side == "BUY":
-                actual_exit = exit_price - slippage
-                gross_pnl = actual_exit - entry
-
-            else:
-                actual_exit = exit_price + slippage
-                gross_pnl = entry - actual_exit
-
-            net_pnl = gross_pnl - trading_cost
-
-        else:
-
-            # Open position: mark-to-market only.
-            mark_price = float(data.iloc[-1]["Close"])
-
-            if side == "BUY":
-                actual_exit = mark_price
-                gross_pnl = actual_exit - entry
-
-            else:
-                actual_exit = mark_price
-                gross_pnl = entry - actual_exit
-
-            net_pnl = gross_pnl - trading_cost
-
-        trades.append({
-            "Signal Date": data.index[i],
-            "Entry Date": data.index[i + 1],
-            "Side": side,
-            "Entry": round(entry, 2),
-            "Stop Loss": round(sl, 2),
-            "Target": round(target, 2),
-            "Exit Date": data.index[exit_index],
-            "Exit Price": round(actual_exit, 2),
-            "Result": result,
-            "Gross Points": round(gross_pnl, 2),
-            "Net Points": round(net_pnl, 2)
-        })
-
-        # Never overlap positions.
-        if result == "OPEN":
-            break
-
-        i = exit_index + 1
-
-    return pd.DataFrame(trades)
-
-
-results = run_backtest(
-    df,
-    rr,
-    cost_points,
-    slippage_points
-)
-
-# =========================================================
-# 11. BACKTEST METRICS
-# =========================================================
-
-if not results.empty:
-
-    closed = results[
-        results["Result"].isin(["WIN", "LOSS"])
-    ].copy()
-
-    open_trades = results[
-        results["Result"] == "OPEN"
-    ].copy()
-
-    total_trades = len(closed)
-    wins = int((closed["Result"] == "WIN").sum())
-    losses = int((closed["Result"] == "LOSS").sum())
-
-    if total_trades > 0:
-
-        win_rate = wins / total_trades * 100
-
-        net_pnl = closed["Net Points"].sum()
-
-        gross_profit = closed.loc[
-            closed["Net Points"] > 0, "Net Points"
-        ].sum()
-
-        gross_loss = abs(
-            closed.loc[
-                closed["Net Points"] < 0, "Net Points"
-            ].sum()
-        )
-
-        profit_factor = (
-            gross_profit / gross_loss
-            if gross_loss > 0
-            else np.inf if gross_profit > 0 else 0
-        )
-
-        expectancy = closed["Net Points"].mean()
-
-        closed["Equity"] = closed["Net Points"].cumsum()
-
-        closed["Peak"] = closed["Equity"].cummax()
-
-        closed["Drawdown"] = (
-            closed["Equity"] - closed["Peak"]
-        )
-
-        max_drawdown = abs(closed["Drawdown"].min())
-
-        # Metrics
-        m1, m2, m3, m4 = st.columns(4)
-
-        m1.metric(
-            "Closed Trades",
-            total_trades
-        )
-
-        m2.metric(
-            "Winning Trades",
-            wins
-        )
-
-        m3.metric(
-            "Losing Trades",
-            losses
-        )
-
-        m4.metric(
-            "Win Rate",
-            f"{win_rate:.1f}%"
-        )
-
-        m5, m6, m7, m8 = st.columns(4)
-
-        m5.metric(
-            "Net P&L (Points)",
-            f"{net_pnl:,.2f}"
-        )
-
-        m6.metric(
-            "Profit Factor",
-            f"{profit_factor:.2f}"
-            if np.isfinite(profit_factor) else "∞"
-        )
-
-        m7.metric(
-            "Max Drawdown (Points)",
-            f"{max_drawdown:,.2f}"
-        )
-
-        m8.metric(
-            "Expectancy / Trade",
-            f"{expectancy:,.2f}"
-        )
-
-        # Equity curve
-        st.subheader("📈 Backtest Equity Curve")
-
-        equity_fig = go.Figure()
-
-        equity_fig.add_trace(
-            go.Scatter(
-                x=closed["Exit Date"],
-                y=closed["Equity"],
-                mode="lines",
-                name="Cumulative Net Points",
-                line=dict(width=2, color="#22c55e")
-            )
-        )
-
-        equity_fig.update_layout(
-            template="plotly_dark",
-            height=350,
-            xaxis_title="Exit Date",
-            yaxis_title="Cumulative Net Points",
-            hovermode="x unified"
-        )
-
-        st.plotly_chart(
-            equity_fig,
-            use_container_width=True
-        )
-
+    if gross_loss > 0:
+        profit_factor = gross_profit / gross_loss
+    elif gross_profit > 0:
+        profit_factor = float("inf")
     else:
+        profit_factor = 0
 
-        st.info(
-            "No closed trades available. "
-            "An open position is not counted in win rate."
+    average_trade = trades_df["Net P&L"].mean()
+
+    # Maximum drawdown from trade-by-trade equity
+    equity_values = (
+        initial_capital + trades_df["Net P&L"].cumsum()
+    )
+
+    running_peak = equity_values.cummax()
+    drawdown = equity_values - running_peak
+    max_drawdown = abs(drawdown.min())
+
+    # ======================================
+    # METRICS
+    # ======================================
+
+    st.write("### Performance Summary")
+
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Total Trades", total_trades)
+    m2.metric("Winning Trades", winning_trades)
+    m3.metric("Losing Trades", losing_trades)
+
+    m4, m5, m6 = st.columns(3)
+    m4.metric("Win Rate", f"{win_rate:.2f}%")
+    m5.metric("Net P&L", f"₹{net_profit:,.2f}")
+    m6.metric(
+        "Final Capital",
+        f"₹{initial_capital + net_profit:,.2f}"
+    )
+
+    m7, m8, m9 = st.columns(3)
+    m7.metric(
+        "Profit Factor",
+        "∞" if np.isinf(profit_factor) else f"{profit_factor:.2f}"
+    )
+    m8.metric("Max Drawdown", f"₹{max_drawdown:,.2f}")
+    m9.metric("Average P&L / Trade", f"₹{average_trade:,.2f}")
+
+    # ======================================
+    # EQUITY CURVE
+    # ======================================
+
+    st.write("### 📈 Equity Curve")
+
+    equity_chart = go.Figure()
+
+    equity_chart.add_trace(
+        go.Scatter(
+            x=trades_df["Exit Date"],
+            y=initial_capital + trades_df["Net P&L"].cumsum(),
+            mode="lines",
+            name="Equity",
+            line=dict(width=2)
         )
+    )
 
-    if not open_trades.empty:
+    equity_chart.add_hline(
+        y=initial_capital,
+        line_dash="dash",
+        annotation_text="Initial Capital"
+    )
 
-        st.subheader("⏳ Currently Open Historical Position")
+    equity_chart.update_layout(
+        height=400,
+        xaxis_title="Date",
+        yaxis_title="Capital (₹)",
+        hovermode="x unified"
+    )
 
-        st.dataframe(
-            open_trades,
-            use_container_width=True,
-            hide_index=True
-        )
+    st.plotly_chart(
+        equity_chart,
+        use_container_width=True,
+        config={"scrollZoom": False, "displaylogo": False}
+    )
 
-        st.caption(
-            "Open trade is marked to the latest available close. "
-            "Its P&L is unrealized and excluded from closed-trade metrics."
-        )
+    # ======================================
+    # TRADE HISTORY
+    # ======================================
 
-    st.subheader("📋 Complete Trade History")
+    st.write("### 📋 Complete Trade History")
+
+    display_trades = trades_df.copy()
+
+    for col in ["Entry Date", "Exit Date"]:
+        display_trades[col] = pd.to_datetime(
+            display_trades[col]
+        ).dt.strftime("%d-%m-%Y %H:%M")
 
     st.dataframe(
-        results,
+        display_trades,
         use_container_width=True,
         hide_index=True
     )
 
-    csv_data = results.to_csv(index=False).encode("utf-8")
+    csv_data = trades_df.to_csv(index=False).encode("utf-8")
 
     st.download_button(
-        "⬇️ Download Trade History CSV",
+        label="⬇️ Download Backtest CSV",
         data=csv_data,
-        file_name="fakebreakout_v2_backtest.csv",
+        file_name="ema_backtest_results.csv",
         mime="text/csv"
     )
 
-else:
-
-    st.warning(
-        "Selected historical data mein koi qualifying trade nahi mila."
-    )
-
-st.caption(
-    "Backtest assumptions: next candle open entry, signal candle "
-    "extreme stop, conservative stop-first handling, one position "
-    "at a time. Index points are not rupee P&L. Costs are user inputs. "
-    "This is a simplified OHLC simulation, not exchange execution data."
-)
-
-# =========================================================
-# 12. SIGNAL HISTORY
-# =========================================================
+# ==========================================
+# SIGNAL HISTORY
+# ==========================================
 
 st.divider()
-st.subheader("🔎 Historical Signal Scanner")
+st.subheader("🔔 Recent Confirmed Signals")
 
-signal_history = df[
-    (df["BUY_Signal"]) | (df["SELL_Signal"])
+signals = df[
+    df["BUY_Confirmed"] | df["SELL_Confirmed"]
 ].copy()
 
-if not signal_history.empty:
-
-    signal_history["Signal"] = np.where(
-        signal_history["BUY_Signal"],
+if signals.empty:
+    st.info("No confirmed signals in the available historical candles.")
+else:
+    signals["Signal"] = np.where(
+        signals["BUY_Confirmed"],
         "BUY",
         "SELL"
     )
 
-    signal_history = signal_history[
-        [
-            "Signal",
-            "Close",
-            "EMA20",
-            "EMA50",
-            "EMA200",
-            "Volume_Ratio",
-            "Support",
-            "Resistance"
-        ]
-    ].tail(100)
+    signals = signals[
+        ["Open", "High", "Low", "Close",
+         "EMA_Fast", "EMA_Medium", "EMA_Slow", "Signal"]
+    ]
 
     st.dataframe(
-        signal_history.sort_index(ascending=False),
+        signals.tail(20).sort_index(ascending=False),
         use_container_width=True
     )
 
-else:
-
-    st.info("No historical signals found.")
-
-# =========================================================
-# 13. LEARNING PANEL
-# =========================================================
+# ==========================================
+# DATA LIMITATIONS
+# ==========================================
 
 st.divider()
-st.subheader("📘 Trading Learning Centre")
-
-with st.expander("EMA 20 / 50 / 200"):
-
-    st.write("""
-    - EMA 20: Short-term trend.
-    - EMA 50: Medium-term trend.
-    - EMA 200: Long-term trend.
-    - EMA 20 > EMA 50 > EMA 200: Bullish alignment.
-    - EMA 20 < EMA 50 < EMA 200: Bearish alignment.
-
-    EMA alignment is a trend filter, not a guarantee.
-    """)
-
-with st.expander("Fake Breakout Strategy"):
-
-    st.write("""
-    BULLISH FAKE BREAKOUT:
-    Price moves below previous support but closes above support.
-
-    BEARISH FAKE BREAKOUT:
-    Price moves above previous resistance but closes below resistance.
-
-    This may indicate rejection of a breakout.
-    It does not prove that price will reverse.
-    """)
-
-with st.expander("Volume Confirmation"):
-
-    st.write("""
-    Volume Ratio = Current Volume / Previous 20-candle Average Volume.
-
-    A ratio above the selected multiplier means volume is higher
-    than the previous average.
-
-    Index volume data may be unavailable or incomplete on Yahoo Finance.
-    Check the displayed ratio before enabling this filter.
-    """)
-
-with st.expander("Backtest Metrics"):
-
-    st.write("""
-    - Win Rate: Percentage of closed winning trades.
-    - Net Points: Total points after entered costs.
-    - Profit Factor: Gross winning points / Gross losing points.
-    - Max Drawdown: Largest peak-to-trough decline in cumulative
-      closed-trade points.
-    - Expectancy: Average net points per closed trade.
-    - Open Position: Unrealized mark-to-market result, not a closed trade.
-
-    Results exclude real options premiums, lot sizing, margin,
-    exchange execution, and any costs not entered in the settings.
-    """)
-
-st.caption("FakeBreakout Radar | Version 2.0")
+st.caption(
+    "Data source: Yahoo Finance via yfinance. "
+    "This is not a live NSE feed or historical options-premium database. "
+    "Intraday history is limited by Yahoo Finance availability. "
+    "4-hour candles are constructed from hourly data and may include a "
+    "short final session candle. Backtest results are historical simulations, "
+    "not guaranteed future performance."
+)
