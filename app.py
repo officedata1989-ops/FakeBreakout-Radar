@@ -57,7 +57,7 @@ for i in range(1, len(df)):
         risk = abs(entry - sl)
 
         if risk > 0:
-            target = entry + (5 * risk * direction)
+            target = entry + (5/3 * risk * direction)
 
             position = {
                 "direction": direction,
