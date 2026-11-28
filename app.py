@@ -213,8 +213,9 @@ def run_backtest(df, quantity, charges):
                 risk = sl - entry
 
                 if risk > 0:
+                    
 
-                    target = entry - (risk * 5 / 3)
+                    target = entry - (risk / 2)
 
                     position = {
                         "direction": "SELL",
